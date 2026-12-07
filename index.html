@@ -1,0 +1,162 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Barbería El Filo</title>
+<style>
+:root{--bg:#faf8f5;--fg:#1d1b19;--mu:#6b655e;--cd:#fff;--bd:#e0d9ce;--ac:#b5382a;--ok:#2d7a3e;--wa:#1f9d55;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171513;--fg:#f1ece4;--mu:#a39b90;--cd:#221f1c;--bd:#3a3530;--ac:#e0705f;--ok:#62c277;--wa:#35c070}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#171513;--fg:#f1ece4;--mu:#a39b90;--cd:#221f1c;--bd:#3a3530;--ac:#e0705f;--ok:#62c277;--wa:#35c070}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.2em 0}h2{font-size:1.05rem;margin:1.4em 0 .5em}.mu{color:var(--mu);font-size:.9rem}
+#tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+button,input,select{font:inherit;color:inherit;box-sizing:border-box}
+button{cursor:pointer;border:1px solid var(--bd);background:var(--cd);border-radius:10px;padding:9px 14px}
+button.on,button.p{background:var(--ac);border-color:var(--ac);color:#fff}
+button.w{background:var(--wa);border-color:var(--wa);color:#fff}button:disabled{opacity:.5}
+input,select{padding:9px 10px;border:1px solid var(--bd);border-radius:10px;background:var(--cd);width:100%;max-width:340px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.c{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px}.c span{color:var(--mu);font-size:.85rem}.c.on span{color:#fff}
+.ch{display:flex;flex-wrap:wrap;gap:6px}.ch button{padding:7px 11px}
+.box{background:var(--cd);border:1px solid var(--bd);border-radius:12px;padding:12px;margin:8px 0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.me{border-color:var(--ac)}.it{border-top:1px solid var(--bd);padding:8px 0;font-size:.92rem}.it:first-of-type{border:0}
+.bd{font-size:.75rem;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);margin-left:4px}
+.at{color:var(--ok)}.nl{color:var(--ac)}.er{color:var(--ac)}#st{min-height:1.3em}
+.ok{color:var(--ok)}a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:9px 14px;color:#fff;background:var(--wa);margin:4px 4px 4px 0}a.btn.g2{background:#3b6fd4}
+</style></head><body><main>
+<h1>✂️ Barbería El Filo</h1><div class="mu">Reserva tu cita en 5 pasos. Abierto de 10:00 a 20:00 (comida 14:00 a 15:00).</div>
+<div id="tabs"></div><div id="st" class="er" role="status"></div><div id="app"></div></main>
+<script>
+const SVC={corte:{n:'Corte',d:30,p:150},barba:{n:'Barba',d:20,p:100},cyb:{n:'Corte y barba',d:45,p:220},tinte:{n:'Tinte',d:60,p:350}};
+const BAR=[{id:'ramon',n:'Ramón',off:1,pin:'1111'},{id:'ivan',n:'Iván',off:2,pin:'2222'},{id:'beto',n:'Beto',off:3,pin:'3333'}];
+const DIAS=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'],WA='522220000000';
+const OPEN=600,CLOSE=1200,L1=840,L2=900,STEP=15;
+const pad=n=>String(n).padStart(2,'0'),hm=m=>pad(m/60|0)+':'+pad(m%60);
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const dow=s=>new Date(s+'T12:00:00').getDay(),addD=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const bn=id=>(BAR.find(b=>b.id===id)||{}).n||id,when=(d,m)=>new Date(d+'T'+hm(m)+':00');
+const fdate=d=>DIAS[dow(d)]+' '+d.split('-').reverse().join('/');
+
+/* ===== Algoritmo de disponibilidad (función pura) ===== */
+function disponibles({fecha,dur,barbero,citas=[],bloqueos=[],ahora=new Date()}){
+  const hoy=iso(ahora),max=iso(addD(ahora,30));
+  if(fecha<hoy||fecha>max||dow(fecha)===barbero.off)return[];
+  const nowM=fecha===hoy?ahora.getHours()*60+ahora.getMinutes():-1;
+  const busy=[[L1,L2],
+    ...citas.filter(c=>c.barber===barbero.id&&c.date===fecha&&c.status!=='cancelada').map(c=>[c.start,c.start+c.dur]),
+    ...bloqueos.filter(b=>b.barber===barbero.id&&b.date===fecha).map(b=>[b.start,b.end])];
+  const out=[];
+  for(let s=OPEN;s+dur<=CLOSE;s+=STEP){if(s<=nowM)continue;if(busy.every(([a,b])=>s+dur<=a||s>=b))out.push(s)}
+  return out;
+}
+
+/* ===== Pruebas unitarias ===== */
+const AH=new Date(2026,11,7,9,0),TB={id:'t',off:1},TD='2026-12-10';
+const D=(o={})=>disponibles({fecha:TD,dur:30,barbero:TB,ahora:AH,...o}),C=(s,d,x={})=>({barber:'t',date:TD,start:s,dur:d,status:'activa',...x});
+const TESTS=[
+['Día libre: de 10:00 a 19:30 cada 15 min, sin cruzar la comida',()=>{const r=D();return r[0]===600&&r.at(-1)===1170&&r.includes(810)&&!r.includes(825)&&!r.includes(840)}],
+['Empalme exacto: la misma hora de una cita queda fuera',()=>!D({citas:[C(660,30)]}).includes(660)],
+['Empalme parcial: 10:45 choca con cita 11:00; 10:30 y 11:30 sí',()=>{const r=D({citas:[C(660,30)]});return !r.includes(645)&&!r.includes(675)&&r.includes(630)&&r.includes(690)}],
+['Servicio de 60 min no cruza la comida (13:15 no, 13:00 y 15:00 sí)',()=>{const r=D({dur:60});return !r.includes(795)&&r.includes(780)&&r.includes(900)}],
+['Cita que terminaría después del cierre: tinte último 19:00, corte+barba 19:15',()=>D({dur:60}).at(-1)===1140&&!D({dur:60}).includes(1155)&&D({dur:45}).at(-1)===1155],
+['Día de descanso del barbero devuelve vacío',()=>D({fecha:'2026-12-07'}).length===0],
+['Horario bloqueado 16:00 a 18:00 quita 15:45 a 17:45',()=>{const r=D({bloqueos:[{barber:'t',date:TD,start:960,end:1080}]});return r.includes(930)&&!r.includes(945)&&!r.includes(1065)&&r.includes(1080)}],
+['No se puede reservar en el pasado',()=>D({fecha:'2026-12-06'}).length===0],
+['No más de 30 días: el día 30 sí, el 31 no',()=>D({fecha:'2027-01-06'}).length>0&&D({fecha:'2027-01-07'}).length===0],
+['Hoy: no ofrece horas que ya pasaron (son las 12:07)',()=>{const r=disponibles({fecha:'2026-12-07',dur:30,barbero:{id:'t',off:5},ahora:new Date(2026,11,7,12,7)});return r[0]===735&&r.every(m=>m>727)}],
+['Cita cancelada o de otro barbero no bloquea',()=>{const r=D({citas:[C(660,30,{status:'cancelada'}),C(720,30,{barber:'x'})]});return r.includes(660)&&r.includes(720)}],
+['Cita pegada a la comida (13:30 a 14:00) permite 15:00',()=>{const r=D({citas:[C(810,30)]});return !r.includes(810)&&r.includes(900)}]];
+
+/* ===== Base de datos: reserva sin empalmes (un lock por bloque de 15 min) ===== */
+let db=null,citas=[],bloqs=[],S={svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false},tab='res',me=null,adm=iso(new Date()),msg='',cx={code:'',c:undefined};
+const lk=(b,d,m)=>db.doc('locks/'+b+'_'+d+'_'+m);
+async function claim(b,d,s,dur,owner){const got=[];
+  for(let m=s;m<s+dur;m+=STEP){const r=lk(b,d,m);let ok=false;
+    try{const a=await r.acquire({holder:owner,ttlMs:5000});if(a.acquired){const x=await r.get();if(!(x.exists&&x.data().c)){await r.set({c:owner});ok=true}}}catch(e){console.error('lock',e)}
+    if(!ok){await Promise.all(got.map(g=>g.delete()));return false}got.push(r)}
+  return true}
+const release=(b,d,s,dur)=>Promise.all(Array.from({length:Math.ceil(dur/STEP)},(_,i)=>lk(b,d,s+i*STEP).delete()));
+const cnt=(b,d)=>citas.filter(c=>c.barber===b.id&&c.date===d&&c.status!=='cancelada').length;
+const free=(b,d,m,dur)=>disponibles({fecha:d,dur,barbero:b,citas,bloqueos:bloqs}).includes(m);
+const gen=()=>Array.from({length:6},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');
+async function reservar(){
+  const s=SVC[S.svc];S.busy=true;msg='';render();
+  const hoy=new Date();if(when(S.date,S.time)<=hoy||S.date>iso(addD(hoy,30))){msg='Fecha u hora no válida.';S.busy=false;return render()}
+  const pool=S.bar==='any'?BAR.filter(b=>free(b,S.date,S.time,s.d)).sort((a,b)=>cnt(a,S.date)-cnt(b,S.date)):[BAR.find(b=>b.id===S.bar)];
+  const code=gen();
+  for(const b of pool){if(!free(b,S.date,S.time,s.d))continue;
+    if(await claim(b.id,S.date,S.time,s.d,code)){
+      const c={code,barber:b.id,date:S.date,start:S.time,dur:s.d,svc:S.svc,name:S.name.trim(),phone:S.phone.replace(/\D/g,''),status:'activa',created:Date.now()};
+      try{await db.doc('citas/'+code).set(c)}catch(e){await release(b.id,S.date,S.time,s.d);msg='No se pudo guardar. Intenta de nuevo.';S.busy=false;return render()}
+      S.done=c;S.busy=false;return render()}}
+  msg='Ese horario se acaba de ocupar. Elige otro.';S.time=null;S.busy=false;render()}
+async function cancelar(){const c=cx.c;
+  if(when(c.date,c.start)-Date.now()<2*36e5){msg='Ya no se puede cancelar: faltan menos de 2 horas.';return render()}
+  await db.doc('citas/'+c.code).update({status:'cancelada'});await release(c.barber,c.date,c.start,c.dur);cx.c={...c,status:'cancelada'};msg='';render()}
+
+/* ===== Vistas ===== */
+const row=(a,v,l,on)=>`<button class="${on?'on':''}" data-a="${a}" data-v="${v}">${l}</button>`;
+function slots(){const d=SVC[S.svc].d,bs=S.bar==='any'?BAR:[BAR.find(b=>b.id===S.bar)],set=new Set();
+  bs.forEach(b=>disponibles({fecha:S.date,dur:d,barbero:b,citas,bloqueos:bloqs}).forEach(m=>set.add(m)));return[...set].sort((a,b)=>a-b)}
+function vRes(){if(S.done)return vDone();const s=SVC[S.svc],hoy=iso(new Date()),mx=iso(addD(new Date(),30));
+  let o='<h2>1. Servicio</h2><div class="g">'+Object.entries(SVC).map(([k,v])=>`<button class="c ${S.svc==k?'on':''}" data-a="svc" data-v="${k}"><b>${v.n}</b><span>${v.d} min · $${v.p}</span></button>`).join('')+'</div>';
+  if(!s)return o;
+  o+='<h2>2. Barbero</h2><div class="g">'+[...BAR,{id:'any',n:'Cualquiera'}].map(b=>`<button class="c ${S.bar==b.id?'on':''}" data-a="bar" data-v="${b.id}"><b>${b.n}</b><span>${b.off!=null?'Descansa el '+DIAS[b.off]:'El que tenga menos citas'}</span></button>`).join('')+'</div>';
+  if(!S.bar)return o;
+  o+=`<h2>3. Fecha</h2><input type="date" min="${hoy}" max="${mx}" value="${S.raw||S.date}" data-a="date"><div class="mu">Hoy y hasta 30 días adelante.</div>`;
+  if(!S.date)return o;const sl=slots();
+  o+='<h2>4. Horario</h2>'+(sl.length?'<div class="ch">'+sl.map(m=>row('time',m,hm(m),S.time==m)).join('')+'</div>':'<p class="mu">No hay horarios ese día (descanso, lleno o ya pasó). Prueba otra fecha u otro barbero.</p>');
+  if(S.time==null)return o;
+  return o+`<h2>5. Tus datos</h2><div class="box"><p><input id="nm" placeholder="Nombre" value="${esc(S.name)}" data-a="name" autocomplete="name"></p><p><input id="ph" placeholder="Teléfono (10 dígitos)" inputmode="tel" value="${esc(S.phone)}" data-a="phone" autocomplete="tel"></p>
+  <p class="mu">${s.n} · ${fdate(S.date)} a las ${hm(S.time)} · $${s.p}</p><button class="p" data-a="ok" ${S.busy?'disabled':''}>${S.busy?'Reservando…':'Confirmar cita'}</button></div>`}
+function vDone(){const c=S.done,s=SVC[c.svc],t=`Cita confirmada en Barbería El Filo: ${s.n} con ${bn(c.barber)}, ${fdate(c.date)} a las ${hm(c.start)}. A nombre de ${c.name}. Código: ${c.code}`;
+  const f=m=>c.date.replace(/-/g,'')+'T'+pad(m/60|0)+pad(m%60)+'00',g='https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(s.n+' en Barbería El Filo')+'&dates='+f(c.start)+'/'+f(c.start+c.dur)+'&details='+encodeURIComponent('Barbero: '+bn(c.barber)+'. Código: '+c.code);
+  return `<h2 class="ok">✔ Cita confirmada</h2><div class="box"><b>${s.n}</b> con <b>${bn(c.barber)}</b><br>${fdate(c.date)}, ${hm(c.start)} a ${hm(c.start+c.dur)}<br>${esc(c.name)} · ${esc(c.phone)} · $${s.p}<p>Tu código para cancelar: <b>${c.code}</b> <span class="mu">(hasta 2 h antes)</span></p></div>
+  <a class="btn" target="_blank" rel="noopener" href="https://wa.me/${c.phone.length===10?'52'+c.phone:c.phone}?text=${encodeURIComponent(t)}">Enviarme confirmación por WhatsApp</a><a class="btn g2" target="_blank" rel="noopener" href="${g}">Google Calendar</a><button data-a="ics">Descargar .ics</button> <button data-a="new">Nueva cita</button>`}
+function vCita(){const c=cx.c;let o=`<h2>Cancelar mi cita</h2><p><input id="cd" placeholder="Código de 6 caracteres" value="${esc(cx.code)}" data-a="code" style="text-transform:uppercase"> <button class="p" data-a="find">Buscar</button></p>`;
+  if(c===null)o+='<p class="er">No encontramos ese código.</p>';
+  if(c){const s=SVC[c.svc];o+=`<div class="box"><b>${s.n}</b> con ${bn(c.barber)}<br>${fdate(c.date)}, ${hm(c.start)}<br>Estado: <b>${c.status}</b></div>`+(c.status==='activa'?'<button class="p" data-a="cancel">Cancelar cita</button>':'')}
+  return o}
+function vBar(){if(!me)return `<h2>Acceso de barberos</h2><div class="box"><p><select id="lu">${BAR.map(b=>`<option value="${b.id}">${b.n}</option>`).join('')}</select></p><p><input id="lp" type="password" inputmode="numeric" placeholder="PIN"></p><button class="p" data-a="login">Entrar</button><p class="mu">Demostración: PIN Ramón 1111, Iván 2222, Beto 3333.</p></div>`;
+  const me_=BAR.find(b=>b.id===me);let o=`<h2>Hola, ${me_.n} <button data-a="logout">Salir</button></h2><p><input type="date" value="${adm}" data-a="adm"> ${row('adm2',iso(new Date()),'Hoy',adm===iso(new Date()))} ${row('adm2',iso(addD(new Date(),1)),'Mañana',adm===iso(addD(new Date(),1)))}</p><div class="mu">Agenda compartida del equipo</div>${upc()}<div class="cols">`;
+  BAR.forEach(b=>{const own=b.id===me,its=[...citas.filter(c=>c.barber===b.id&&c.date===adm&&c.status!=='cancelada').map(c=>({t:c.start,c})),...bloqs.filter(x=>x.barber===b.id&&x.date===adm).map(x=>({t:x.start,b:x}))].sort((a,b)=>a.t-b.t);
+    o+=`<div class="box ${own?'me':''}"><b>${b.n}</b>${own?' (tú)':''}`;
+    if(dow(adm)===b.off)o+='<p class="mu">Día de descanso</p>';else if(!its.length)o+='<p class="mu">Sin citas</p>';
+    its.forEach(({c,b:x})=>{if(c){const s=SVC[c.svc],st={activa:'',atendida:'<span class="bd at">atendida</span>',no_llego:'<span class="bd nl">no llegó</span>'}[c.status];
+      o+=`<div class="it"><b>${hm(c.start)}–${hm(c.start+c.dur)}</b> ${esc(c.name)}${st}<br><span class="mu">${s.n} · ${esc(c.phone)}</span>`+(own?`<br>${c.status==='activa'?row('st',c.code+'|atendida','Atendida')+' '+row('st',c.code+'|no_llego','No llegó'):row('st',c.code+'|activa','Deshacer')}`:'')+'</div>'}
+      else o+=`<div class="it">🚫 <b>${hm(x.start)}–${hm(x.end)}</b> Bloqueado${x.reason?' · '+esc(x.reason):''}`+(own?` ${row('unb',x.id,'Quitar')}`:'')+'</div>'});
+    if(own&&dow(adm)!==b.off)o+=`<div class="it"><b>Bloquear horario</b><div class="mu">Desde</div><input type="time" step="900" id="b1" value="16:00"><div class="mu">Hasta</div><input type="time" step="900" id="b2" value="20:00"><input id="br" placeholder="Motivo (opcional)" style="margin-top:6px"><br><button data-a="blk" style="margin-top:6px">Bloquear</button></div>`;
+    o+='</div>'});return o+'</div>'}
+function upc(){const h=iso(new Date()),l=citas.filter(c=>c.status==='activa'&&c.date>=h).sort((a,b)=>(a.date+hm(a.start)).localeCompare(b.date+hm(b.start))).slice(0,8);
+  return '<h2>Próximas citas</h2>'+(l.length?'<div class="ch">'+l.map(c=>row('adm2',c.date,`${DIAS[dow(c.date)].slice(0,3)} ${c.date.slice(8)}/${c.date.slice(5,7)} ${hm(c.start)} · ${bn(c.barber)} · ${esc(c.name.split(' ')[0])}`,adm===c.date)).join('')+'</div>':'<p class="mu">No hay citas próximas.</p>')}
+function vTest(){const r=TESTS.map(([n,f])=>{let ok=false;try{ok=!!f()}catch(e){}return[n,ok]});
+  return `<h2>Pruebas de disponibilidad: ${r.filter(x=>x[1]).length}/${r.length} correctas</h2>`+r.map(([n,ok])=>`<div class="it ${ok?'ok':'er'}">${ok?'✔':'✘'} ${esc(n)}</div>`).join('')}
+
+function render(){$('#tabs').innerHTML=[['res','Reservar'],['cita','Mi cita'],['bar','Barberos']].map(([k,l])=>row('tab',k,l,tab==k)).join('');$('#st').textContent=msg;
+  $('#app').innerHTML=(!db&&tab!=='test'?'<p class="er">Sin conexión a la base de datos. Abre la página con sesión iniciada en claude.ai.</p>':'')+({res:vRes,cita:vCita,bar:vBar,test:vTest}[tab])()}
+function $(s){return document.querySelector(s)}
+const A={tab:v=>{tab=v;msg=''},svc:v=>{S.svc=v;S.time=null},bar:v=>{S.bar=v;S.time=null},time:v=>{S.time=+v;msg=''},new:()=>{S={svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false}},
+  ok:()=>{if(S.name.trim().length<2)return msg='Escribe tu nombre.';if(S.phone.replace(/\D/g,'').length!==10)return msg='El teléfono debe tener 10 dígitos.';msg='';reservar()},
+  find:async()=>{cx.code=cx.code.trim().toUpperCase();const x=await db.doc('citas/'+cx.code).get();cx.c=x.exists?x.data():null;msg='';render()},cancel:cancelar,
+  ics:async()=>{const c=S.done,f=m=>c.date.replace(/-/g,'')+'T'+pad(m/60|0)+pad(m%60)+'00',t=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//El Filo//ES','BEGIN:VEVENT','UID:'+c.code+'@elfilo','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+f(c.start),'DTEND:'+f(c.start+c.dur),'SUMMARY:'+SVC[c.svc].n+' en Barbería El Filo','DESCRIPTION:Barbero '+bn(c.barber)+'. Código '+c.code,'END:VEVENT','END:VCALENDAR'].join('\r\n');
+    try{const d=await claude.use('downloads');await d.save({filename:'cita-el-filo.ics',data:new Blob([t],{type:'text/calendar'})})}catch(e){msg='No se pudo descargar; usa el enlace de Google Calendar.';render()}},
+  login:()=>{const b=BAR.find(x=>x.id===$('#lu').value);if($('#lp').value===b.pin){me=b.id;msg=''}else msg='PIN incorrecto.'},logout:()=>{me=null},adm2:v=>{adm=v},
+  st:async v=>{const[c,s]=v.split('|');await db.doc('citas/'+c).update({status:s})},
+  unb:async v=>{const x=bloqs.find(b=>b.id===v);await release(x.barber,x.date,x.start,x.end-x.start);await db.doc('bloqueos/'+v).delete()},
+  blk:async()=>{const t=s=>{const[h,m]=s.split(':');return h*60+ +m},a=t($('#b1').value),b=t($('#b2').value);
+    if(!(a>=OPEN&&b<=CLOSE&&b>a&&a%15==0&&b%15==0))return msg='Rango no válido (10:00 a 20:00, cada 15 min).';
+    const id='B'+Date.now().toString(36);if(!await claim(me,adm,a,b-a,id))return msg='Ya hay una cita o bloqueo en ese rango.';
+    await db.doc('bloqueos/'+id).set({id,barber:me,date:adm,start:a,end:b,reason:$('#br').value.trim()});msg=''}};
+document.addEventListener('click',async e=>{const t=e.target.closest('button[data-a]');if(!t||!A[t.dataset.a])return;try{await A[t.dataset.a](t.dataset.v)}catch(x){msg='Error: '+(x.code||x.message)}render()});
+document.addEventListener('input',e=>{const a=e.target.dataset.a;if(a==='name')S.name=e.target.value;if(a==='phone')S.phone=e.target.value;if(a==='code')cx.code=e.target.value});
+document.addEventListener('change',e=>{const a=e.target.dataset.a,v=e.target.value,hoy=iso(new Date());
+  if(a==='date'){if(!/^\d{4}-/.test(v)||+v.slice(0,4)<2000)return;clearTimeout(window.dt);window.dt=setTimeout(()=>{S.raw=v;if(v<hoy||v>iso(addD(new Date(),30))){msg='Elige una fecha entre hoy y 30 días adelante.';S.date=''}else{msg='';S.date=v}S.time=null;render()},600)}
+  if(a==='adm'){if(!/^\d{4}-/.test(v)||+v.slice(0,4)<2000)return;clearTimeout(window.da);window.da=setTimeout(()=>{adm=v;render()},600)}});
+if(location.hash==='#pruebas')tab='test';
+console.table(TESTS.map(([n,f])=>{let ok=false;try{ok=!!f()}catch(e){}return{prueba:n,ok}}));
+function sub(n,cb){const tm=setTimeout(()=>{msg='No se pudo conectar todavía; los datos pueden estar desactualizados.';render()},10000);
+  db.collection(n).onSnapshot(s=>{clearTimeout(tm);cb(s.docs.map(d=>d.data()));if(!document.activeElement||document.activeElement.tagName!=='INPUT')render()},e=>{clearTimeout(tm);msg='Error de datos: '+e.code;render()})}
+render();
+(async()=>{try{db=window.claude?await claude.use('db'):null}catch(e){db=null}
+  if(!db)return render();sub('citas',r=>citas=r);sub('bloqueos',r=>bloqs=r)})();
+</script></body></html>

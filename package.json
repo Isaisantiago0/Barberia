@@ -1,0 +1,7 @@
+{
+  "name": "barberia-el-filo",
+  "version": "1.0.0",
+  "description": "Sistema de citas para Barbería El Filo (3 barberos)",
+  "private": true,
+  "scripts": { "test": "node test/run-tests.js" }
+}
