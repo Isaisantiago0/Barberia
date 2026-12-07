@@ -24,7 +24,9 @@ input,select{padding:9px 10px;border:1px solid var(--bd);border-radius:10px;back
 .ok{color:var(--ok)}a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:9px 14px;color:#fff;background:var(--wa);margin:4px 4px 4px 0}a.btn.g2{background:#3b6fd4}
 </style></head><body><main>
 <h1>✂️ Barbería El Filo</h1><div class="mu">Reserva tu cita en 5 pasos. Abierto de 10:00 a 20:00 (comida 14:00 a 15:00).</div>
-<div id="tabs"></div><div id="st" class="er" role="status"></div><div id="app"></div></main>
+<div id="tabs"></div><div id="st" class="er" role="status"></div><div id="app"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SVC={corte:{n:'Corte',d:30,p:150},barba:{n:'Barba',d:20,p:100},cyb:{n:'Corte y barba',d:45,p:220},tinte:{n:'Tinte',d:60,p:350}};
 const BAR=[{id:'ramon',n:'Ramón',off:1,pin:'1111'},{id:'ivan',n:'Iván',off:2,pin:'2222'},{id:'beto',n:'Beto',off:3,pin:'3333'}];
@@ -66,33 +68,70 @@ const TESTS=[
 ['Hoy: no ofrece horas que ya pasaron (son las 12:07)',()=>{const r=disponibles({fecha:'2026-12-07',dur:30,barbero:{id:'t',off:5},ahora:new Date(2026,11,7,12,7)});return r[0]===735&&r.every(m=>m>727)}],
 ['Cita cancelada o de otro barbero no bloquea',()=>{const r=D({citas:[C(660,30,{status:'cancelada'}),C(720,30,{barber:'x'})]});return r.includes(660)&&r.includes(720)}],
 ['Cita pegada a la comida (13:30 a 14:00) permite 15:00',()=>{const r=D({citas:[C(810,30)]});return !r.includes(810)&&r.includes(900)}]];
+/* ===== Base de datos Supabase: reserva sin empalmes ===== */
+const SUPABASE_URL = 'https://lwftsfgoazoreachibkj.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_ZTr9P_tQUPQieOQMlldyNg_zVmLJBO5';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-/* ===== Base de datos: reserva sin empalmes (un lock por bloque de 15 min) ===== */
-let db=null,citas=[],bloqs=[],S={svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false},tab='res',me=null,adm=iso(new Date()),msg='',cx={code:'',c:undefined};
-const lk=(b,d,m)=>db.doc('locks/'+b+'_'+d+'_'+m);
-async function claim(b,d,s,dur,owner){const got=[];
-  for(let m=s;m<s+dur;m+=STEP){const r=lk(b,d,m);let ok=false;
-    try{const a=await r.acquire({holder:owner,ttlMs:5000});if(a.acquired){const x=await r.get();if(!(x.exists&&x.data().c)){await r.set({c:owner});ok=true}}}catch(e){console.error('lock',e)}
-    if(!ok){await Promise.all(got.map(g=>g.delete()));return false}got.push(r)}
-  return true}
-const release=(b,d,s,dur)=>Promise.all(Array.from({length:Math.ceil(dur/STEP)},(_,i)=>lk(b,d,s+i*STEP).delete()));
-const cnt=(b,d)=>citas.filter(c=>c.barber===b.id&&c.date===d&&c.status!=='cancelada').length;
-const free=(b,d,m,dur)=>disponibles({fecha:d,dur,barbero:b,citas,bloqueos:bloqs}).includes(m);
-const gen=()=>Array.from({length:6},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');
-async function reservar(){
-  const s=SVC[S.svc];S.busy=true;msg='';render();
-  const hoy=new Date();if(when(S.date,S.time)<=hoy||S.date>iso(addD(hoy,30))){msg='Fecha u hora no válida.';S.busy=false;return render()}
-  const pool=S.bar==='any'?BAR.filter(b=>free(b,S.date,S.time,s.d)).sort((a,b)=>cnt(a,S.date)-cnt(b,S.date)):[BAR.find(b=>b.id===S.bar)];
-  const code=gen();
-  for(const b of pool){if(!free(b,S.date,S.time,s.d))continue;
-    if(await claim(b.id,S.date,S.time,s.d,code)){
-      const c={code,barber:b.id,date:S.date,start:S.time,dur:s.d,svc:S.svc,name:S.name.trim(),phone:S.phone.replace(/\D/g,''),status:'activa',created:Date.now()};
-      try{await db.doc('citas/'+code).set(c)}catch(e){await release(b.id,S.date,S.time,s.d);msg='No se pudo guardar. Intenta de nuevo.';S.busy=false;return render()}
-      S.done=c;S.busy=false;return render()}}
-  msg='Ese horario se acaba de ocupar. Elige otro.';S.time=null;S.busy=false;render()}
-async function cancelar(){const c=cx.c;
-  if(when(c.date,c.start)-Date.now()<2*36e5){msg='Ya no se puede cancelar: faltan menos de 2 horas.';return render()}
-  await db.doc('citas/'+c.code).update({status:'cancelada'});await release(c.barber,c.date,c.start,c.dur);cx.c={...c,status:'cancelada'};msg='';render()}
+let db = true, citas = [], bloqs = [], S = {svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false}, tab = 'res', me = null, adm = iso(new Date()), msg = '', cx = {code:'',c:undefined};
+
+async function claim(b, d, s, dur, owner) {
+  const got = [];
+  for (let m = s; m < s + dur; m += STEP) {
+    const id = `${b}_${d}_${m}`;
+    const { error } = await sb.from('locks').insert({ id, c: owner });
+    if (error) {
+      if (got.length) await sb.from('locks').delete().in('id', got);
+      return false;
+    }
+    got.push(id);
+  }
+  return true;
+}
+
+const release = (b, d, s, dur) => {
+  const ids = Array.from({ length: Math.ceil(dur / STEP) }, (_, i) => `${b}_${d}_${s + i * STEP}`);
+  return sb.from('locks').delete().in('id', ids);
+};
+
+const cnt = (b, d) => citas.filter(c => c.barber === b.id && c.date === d && c.status !== 'cancelada').length;
+const free = (b, d, m, dur) => disponibles({ fecha: d, dur, barbero: b, citas, bloqueos: bloqs }).includes(m);
+const gen = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random() * 31 | 0]).join('');
+
+async function syncData() {
+  const [resC, resB] = await Promise.all([sb.from('citas').select('*'), sb.from('bloqueos').select('*')]);
+  if (resC.data) citas = resC.data;
+  if (resB.data) bloqs = resB.data;
+  if (!document.activeElement || document.activeElement.tagName !== 'INPUT') render();
+}
+
+async function reservar() {
+  const s = SVC[S.svc]; S.busy = true; msg = ''; render();
+  const hoy = new Date();
+  if (when(S.date, S.time) <= hoy || S.date > iso(addD(hoy, 30))) { msg = 'Fecha u hora no válida.'; S.busy = false; return render(); }
+  const pool = S.bar === 'any' ? BAR.filter(b => free(b, S.date, S.time, s.d)).sort((a, b) => cnt(a, S.date) - cnt(b, S.date)) : [BAR.find(b => b.id === S.bar)];
+  const code = gen();
+  for (const b of pool) {
+    if (!free(b, S.date, S.time, s.d)) continue;
+    if (await claim(b.id, S.date, S.time, s.d, code)) {
+      const c = { code, barber: b.id, date: S.date, start: S.time, dur: s.d, svc: S.svc, name: S.name.trim(), phone: S.phone.replace(/\D/g, ''), status: 'activa', created: Date.now() };
+      const { error } = await sb.from('citas').insert(c);
+      if (error) { await release(b.id, S.date, S.time, s.d); msg = 'No se pudo guardar. Intenta de nuevo.'; S.busy = false; return render(); }
+      await syncData();
+      S.done = c; S.busy = false; return render();
+    }
+  }
+  msg = 'Ese horario se acaba de ocupar. Elige otro.'; S.time = null; S.busy = false; render();
+}
+
+async function cancelar() {
+  const c = cx.c;
+  if (when(c.date, c.start) - Date.now() < 2 * 36e5) { msg = 'Ya no se puede cancelar: faltan menos de 2 horas.'; return render(); }
+  await sb.from('citas').update({ status: 'cancelada' }).eq('code', c.code);
+  await release(c.barber, c.date, c.start, c.dur);
+  await syncData();
+  cx.c = { ...c, status: 'cancelada' }; msg = ''; render();
+}
 
 /* ===== Vistas ===== */
 const row=(a,v,l,on)=>`<button class="${on?'on':''}" data-a="${a}" data-v="${v}">${l}</button>`;
@@ -133,20 +172,42 @@ function vTest(){const r=TESTS.map(([n,f])=>{let ok=false;try{ok=!!f()}catch(e){
   return `<h2>Pruebas de disponibilidad: ${r.filter(x=>x[1]).length}/${r.length} correctas</h2>`+r.map(([n,ok])=>`<div class="it ${ok?'ok':'er'}">${ok?'✔':'✘'} ${esc(n)}</div>`).join('')}
 
 function render(){$('#tabs').innerHTML=[['res','Reservar'],['cita','Mi cita'],['bar','Barberos']].map(([k,l])=>row('tab',k,l,tab==k)).join('');$('#st').textContent=msg;
-  $('#app').innerHTML=(!db&&tab!=='test'?'<p class="er">Sin conexión a la base de datos. Abre la página con sesión iniciada en claude.ai.</p>':'')+({res:vRes,cita:vCita,bar:vBar,test:vTest}[tab])()}
+  $('#app').innerHTML=({res:vRes,cita:vCita,bar:vBar,test:vTest}[tab])()}
 function $(s){return document.querySelector(s)}
-const A={tab:v=>{tab=v;msg=''},svc:v=>{S.svc=v;S.time=null},bar:v=>{S.bar=v;S.time=null},time:v=>{S.time=+v;msg=''},new:()=>{S={svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false}},
-  ok:()=>{if(S.name.trim().length<2)return msg='Escribe tu nombre.';if(S.phone.replace(/\D/g,'').length!==10)return msg='El teléfono debe tener 10 dígitos.';msg='';reservar()},
-  find:async()=>{cx.code=cx.code.trim().toUpperCase();const x=await db.doc('citas/'+cx.code).get();cx.c=x.exists?x.data():null;msg='';render()},cancel:cancelar,
-  ics:async()=>{const c=S.done,f=m=>c.date.replace(/-/g,'')+'T'+pad(m/60|0)+pad(m%60)+'00',t=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//El Filo//ES','BEGIN:VEVENT','UID:'+c.code+'@elfilo','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+f(c.start),'DTEND:'+f(c.start+c.dur),'SUMMARY:'+SVC[c.svc].n+' en Barbería El Filo','DESCRIPTION:Barbero '+bn(c.barber)+'. Código '+c.code,'END:VEVENT','END:VCALENDAR'].join('\r\n');
-    try{const d=await claude.use('downloads');await d.save({filename:'cita-el-filo.ics',data:new Blob([t],{type:'text/calendar'})})}catch(e){msg='No se pudo descargar; usa el enlace de Google Calendar.';render()}},
-  login:()=>{const b=BAR.find(x=>x.id===$('#lu').value);if($('#lp').value===b.pin){me=b.id;msg=''}else msg='PIN incorrecto.'},logout:()=>{me=null},adm2:v=>{adm=v},
-  st:async v=>{const[c,s]=v.split('|');await db.doc('citas/'+c).update({status:s})},
-  unb:async v=>{const x=bloqs.find(b=>b.id===v);await release(x.barber,x.date,x.start,x.end-x.start);await db.doc('bloqueos/'+v).delete()},
-  blk:async()=>{const t=s=>{const[h,m]=s.split(':');return h*60+ +m},a=t($('#b1').value),b=t($('#b2').value);
-    if(!(a>=OPEN&&b<=CLOSE&&b>a&&a%15==0&&b%15==0))return msg='Rango no válido (10:00 a 20:00, cada 15 min).';
-    const id='B'+Date.now().toString(36);if(!await claim(me,adm,a,b-a,id))return msg='Ya hay una cita o bloqueo en ese rango.';
-    await db.doc('bloqueos/'+id).set({id,barber:me,date:adm,start:a,end:b,reason:$('#br').value.trim()});msg=''}};
+
+const A = {
+  tab: v => { tab = v; msg = ''; },
+  svc: v => { S.svc = v; S.time = null; },
+  bar: v => { S.bar = v; S.time = null; },
+  time: v => { S.time = +v; msg = ''; },
+  new: () => { S = {svc:null,bar:null,date:'',time:null,name:'',phone:'',done:null,busy:false}; },
+  ok: () => { if (S.name.trim().length < 2) return msg = 'Escribe tu nombre.'; if (S.phone.replace(/\D/g, '').length !== 10) return msg = 'El teléfono debe tener 10 dígitos.'; msg = ''; reservar(); },
+  find: async () => {
+    cx.code = cx.code.trim().toUpperCase();
+    const { data } = await sb.from('citas').select('*').eq('code', cx.code).maybeSingle();
+    cx.c = data || null; msg = ''; render();
+  },
+  cancel: cancelar,
+  ics: () => {
+    const c = S.done, f = m => c.date.replace(/-/g, '') + 'T' + pad(m / 60 | 0) + pad(m % 60) + '00';
+    const t = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//El Filo//ES','BEGIN:VEVENT','UID:'+c.code+'@elfilo','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+f(c.start),'DTEND:'+f(c.start+c.dur),'SUMMARY:'+SVC[c.svc].n+' en Barbería El Filo','DESCRIPTION:Barbero '+bn(c.barber)+'. Código '+c.code,'END:VEVENT','END:VCALENDAR'].join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/calendar' })); a.download = 'cita-el-filo.ics'; a.click();
+  },
+  login: () => { const b = BAR.find(x => x.id === $('#lu').value); if ($('#lp').value === b.pin) { me = b.id; msg = ''; } else msg = 'PIN incorrecto.'; },
+  logout: () => { me = null; },
+  adm2: v => { adm = v; },
+  st: async v => { const [c, s] = v.split('|'); await sb.from('citas').update({ status: s }).eq('code', c); await syncData(); },
+  unb: async v => { const x = bloqs.find(b => b.id === v); await release(x.barber, x.date, x.start, x.end - x.start); await sb.from('bloqueos').delete().eq('id', v); await syncData(); },
+  blk: async () => {
+    const t = s => { const [h, m] = s.split(':'); return h * 60 + +m; }, a = t($('#b1').value), b = t($('#b2').value);
+    if (!(a >= OPEN && b <= CLOSE && b > a && a % 15 == 0 && b % 15 == 0)) return msg = 'Rango no válido (10:00 a 20:00, cada 15 min).';
+    const id = 'B' + Date.now().toString(36);
+    if (!await claim(me, adm, a, b - a, id)) return msg = 'Ya hay una cita o bloqueo en ese rango.';
+    await sb.from('bloqueos').insert({ id, barber: me, date: adm, start: a, end: b, reason: $('#br').value.trim() });
+    await syncData(); msg = '';
+  }
+};
+
 document.addEventListener('click',async e=>{const t=e.target.closest('button[data-a]');if(!t||!A[t.dataset.a])return;try{await A[t.dataset.a](t.dataset.v)}catch(x){msg='Error: '+(x.code||x.message)}render()});
 document.addEventListener('input',e=>{const a=e.target.dataset.a;if(a==='name')S.name=e.target.value;if(a==='phone')S.phone=e.target.value;if(a==='code')cx.code=e.target.value});
 document.addEventListener('change',e=>{const a=e.target.dataset.a,v=e.target.value,hoy=iso(new Date());
@@ -154,9 +215,9 @@ document.addEventListener('change',e=>{const a=e.target.dataset.a,v=e.target.val
   if(a==='adm'){if(!/^\d{4}-/.test(v)||+v.slice(0,4)<2000)return;clearTimeout(window.da);window.da=setTimeout(()=>{adm=v;render()},600)}});
 if(location.hash==='#pruebas')tab='test';
 console.table(TESTS.map(([n,f])=>{let ok=false;try{ok=!!f()}catch(e){}return{prueba:n,ok}}));
-function sub(n,cb){const tm=setTimeout(()=>{msg='No se pudo conectar todavía; los datos pueden estar desactualizados.';render()},10000);
-  db.collection(n).onSnapshot(s=>{clearTimeout(tm);cb(s.docs.map(d=>d.data()));if(!document.activeElement||document.activeElement.tagName!=='INPUT')render()},e=>{clearTimeout(tm);msg='Error de datos: '+e.code;render()})}
+
 render();
-(async()=>{try{db=window.claude?await claude.use('db'):null}catch(e){db=null}
-  if(!db)return render();sub('citas',r=>citas=r);sub('bloqueos',r=>bloqs=r)})();
-</script></body></html>
+syncData();
+sb.channel('cambios').on('postgres_changes', { event: '*', schema: 'public' }, syncData).subscribe();
+</script>
+</body></html>
